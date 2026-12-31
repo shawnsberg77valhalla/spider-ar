@@ -2,59 +2,340 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>3D Spider AR Viewer</title>
-  <!-- Load Google Model Viewer -->
-  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#101116">
+  <title>Spider AR Viewer</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
   <style>
-    body, html {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      background-color: #111;
-      overflow: hidden;
-      font-family: sans-serif;
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, sans-serif;
+      background: #101116;
+      color: #f5f5f7;
     }
-    model-viewer {
-      width: 100%;
-      height: 100%;
-    }
-    .ar-btn {
-      background: #1a73e8;
-      color: white;
-      border: none;
-      border-radius: 24px;
-      padding: 12px 24px;
-      font-size: 16px;
-      font-weight: bold;
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+    body { background: radial-gradient(ellipse at 50% 35%, #272a32 0, #101116 70%); }
+    canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+    #ui { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
+    #status {
       position: absolute;
-      bottom: 30px;
+      top: max(16px, env(safe-area-inset-top));
       left: 50%;
+      width: min(92vw, 560px);
       transform: translateX(-50%);
-      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
-      cursor: pointer;
+      padding: 12px 16px;
+      border: 1px solid #ffffff24;
+      border-radius: 14px;
+      background: #101116dc;
+      color: #e7e8ee;
+      font-size: 14px;
+      line-height: 1.45;
+      text-align: center;
+      box-shadow: 0 8px 28px #0005;
+    }
+    #status.error { color: #ffd2d2; border-color: #ff686880; }
+    #ar-button {
+      position: absolute;
+      left: 50%;
+      bottom: max(24px, env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      min-width: 190px;
+      padding: 15px 24px;
+      border: 0;
+      border-radius: 999px;
+      background: #7c5cff;
+      color: white;
+      font: 700 16px system-ui, sans-serif;
+      box-shadow: 0 8px 28px #0008;
+      pointer-events: auto;
+      touch-action: manipulation;
+    }
+    #ar-button:disabled { background: #555866; color: #c5c6cc; }
+    #hint {
+      position: absolute;
+      left: 50%;
+      bottom: max(88px, calc(env(safe-area-inset-bottom) + 72px));
+      transform: translateX(-50%);
+      width: max-content;
+      max-width: 90vw;
+      color: #c8c9d2;
+      font-size: 13px;
+      text-align: center;
+      text-shadow: 0 1px 5px #000;
     }
   </style>
 </head>
 <body>
+  <div id="ui">
+    <div id="status" role="status" aria-live="polite">Loading spider model…</div>
+    <div id="hint">Drag to rotate the preview. AR needs Android Chrome and HTTPS.</div>
+    <button id="ar-button" type="button" disabled>Loading model…</button>
+  </div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-  <!-- Replace 'spider.glb' with the actual name/path of your 3D model file -->
-  <model-viewer
-    src="spider.glb"
-    ar
-    ar-modes="scene-viewer webxr quick-look"
-    ar-scale="auto"
-    camera-controls
-    touch-action="pan-y"
-    autoplay
-    shadow-intensity="1"
-    exposure="1">
+    const AR_SCALE = 0.09;
+    const MODEL_FLOOR_OFFSET = 0.25;
+    const status = document.querySelector('#status');
+    const arButton = document.querySelector('#ar-button');
+    const hint = document.querySelector('#hint');
 
-    <button slot="ar-button" class="ar-btn">
-      📷 Launch AR (Rear Camera)
-    </button>
-  </model-viewer>
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.01, 100);
+    camera.position.set(0, 1.1, 3.6);
+    camera.lookAt(0, 0.35, 0);
 
+    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setClearColor(0x000000, 0);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.xr.enabled = true;
+    renderer.xr.setReferenceSpaceType('local');
+    document.body.prepend(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x40342d, 2.2));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.6);
+    keyLight.position.set(-2, 4, 3);
+    scene.add(keyLight);
+
+    const spiderRoot = new THREE.Group();
+    const modelPivot = new THREE.Group();
+    spiderRoot.add(modelPivot);
+    scene.add(spiderRoot);
+
+    const reticle = new THREE.Group();
+    const reticleRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.09, 0.006, 8, 32),
+      new THREE.MeshBasicMaterial({ color: 0x8cffc1, depthTest: false })
+    );
+    reticleRing.rotation.x = Math.PI / 2;
+    reticleRing.renderOrder = 2;
+    reticle.add(reticleRing);
+    reticle.matrixAutoUpdate = false;
+    reticle.visible = false;
+    scene.add(reticle);
+
+    let mixer = null;
+    let hasModelAnimation = false;
+    let activeSession = null;
+    let hitTestSource = null;
+    let localSpace = null;
+    let placedAnchor = null;
+    let pendingPlacement = false;
+    let placementVersion = 0;
+    let dragging = false;
+    let lastPointerX = 0;
+    let lastPointerY = 0;
+    const clock = new THREE.Clock();
+
+    function setStatus(message, isError = false) {
+      status.textContent = message;
+      status.classList.toggle('error', isError);
+    }
+
+    function showError(error) {
+      const detail = error instanceof Error
+        ? `${error.name}: ${error.message}`
+        : String(error);
+      setStatus(`AR error — ${detail}`, true);
+    }
+
+    function applyPose(object, matrix) {
+      object.matrix.fromArray(matrix);
+      object.matrix.decompose(object.position, object.quaternion, object.scale);
+      object.updateMatrixWorld(true);
+    }
+
+    function resetPreview() {
+      spiderRoot.visible = true;
+      spiderRoot.position.set(0, 0, 0);
+      spiderRoot.rotation.set(0, 0, 0);
+      spiderRoot.scale.setScalar(1);
+      modelPivot.scale.setScalar(1);
+      modelPivot.position.y = MODEL_FLOOR_OFFSET;
+      reticle.visible = false;
+      arButton.textContent = 'Launch real AR';
+      hint.textContent = 'Drag to rotate the preview. AR needs Android Chrome and HTTPS.';
+    }
+
+    const loader = new GLTFLoader();
+    loader.load(
+      './spider.glb',
+      (gltf) => {
+        modelPivot.add(gltf.scene);
+        modelPivot.position.y = MODEL_FLOOR_OFFSET;
+        if (gltf.animations.length) {
+          mixer = new THREE.AnimationMixer(gltf.scene);
+          for (const clip of gltf.animations) mixer.clipAction(clip).play();
+          hasModelAnimation = true;
+        }
+        arButton.disabled = false;
+        arButton.textContent = 'Launch real AR';
+        setStatus('Spider ready. Drag to rotate, or launch real AR.');
+      },
+      undefined,
+      (error) => {
+        arButton.disabled = true;
+        setStatus(`Could not load spider.glb: ${error.message || error}`, true);
+      }
+    );
+
+    renderer.domElement.addEventListener('pointerdown', (event) => {
+      if (renderer.xr.isPresenting) return;
+      dragging = true;
+      lastPointerX = event.clientX;
+      lastPointerY = event.clientY;
+      renderer.domElement.setPointerCapture(event.pointerId);
+    });
+    renderer.domElement.addEventListener('pointermove', (event) => {
+      if (!dragging || renderer.xr.isPresenting) return;
+      spiderRoot.rotation.y += (event.clientX - lastPointerX) * 0.01;
+      spiderRoot.rotation.x = THREE.MathUtils.clamp(
+        spiderRoot.rotation.x + (event.clientY - lastPointerY) * 0.01,
+        -0.7,
+        0.7
+      );
+      lastPointerX = event.clientX;
+      lastPointerY = event.clientY;
+    });
+    renderer.domElement.addEventListener('pointerup', () => { dragging = false; });
+    renderer.domElement.addEventListener('pointercancel', () => { dragging = false; });
+
+    async function startAR() {
+      if (activeSession) {
+        await activeSession.end();
+        return;
+      }
+      if (!window.isSecureContext) {
+        showError(new Error('WebXR immersive AR requires a secure HTTPS page.'));
+        return;
+      }
+      if (!navigator.xr) {
+        showError(new Error('WebXR is unavailable in this browser (navigator.xr is missing). Use Android Chrome with AR services enabled.'));
+        return;
+      }
+
+      let session;
+      try {
+        session = await navigator.xr.requestSession('immersive-ar', {
+          requiredFeatures: ['hit-test', 'anchors']
+        });
+        activeSession = session;
+        await renderer.xr.setSession(session);
+        localSpace = await session.requestReferenceSpace('local');
+        const viewerSpace = await session.requestReferenceSpace('viewer');
+        hitTestSource = await session.requestHitTestSource({ space: viewerSpace });
+      } catch (error) {
+        if (session) {
+          try { await session.end(); } catch (endError) { showError(endError); }
+        }
+        activeSession = null;
+        showError(error);
+        return;
+      }
+
+      placementVersion += 1;
+      pendingPlacement = false;
+      if (placedAnchor) placedAnchor.delete();
+      placedAnchor = null;
+      spiderRoot.visible = false;
+      modelPivot.scale.setScalar(AR_SCALE);
+      modelPivot.position.y = MODEL_FLOOR_OFFSET * AR_SCALE;
+      arButton.textContent = 'Exit AR';
+      hint.textContent = 'Move your phone until the reticle appears. Tap to place or move the spider.';
+      setStatus('Real AR active. Find a surface, then tap to place the spider.');
+
+      session.addEventListener('select', () => {
+        if (!reticle.visible) {
+          setStatus('No surface found yet. Move your phone slowly to scan the floor or table.');
+          return;
+        }
+        pendingPlacement = true;
+      });
+      session.addEventListener('end', () => {
+        if (hitTestSource) hitTestSource.cancel();
+        hitTestSource = null;
+        localSpace = null;
+        if (placedAnchor) placedAnchor.delete();
+        placedAnchor = null;
+        activeSession = null;
+        pendingPlacement = false;
+        placementVersion += 1;
+        dragging = false;
+        resetPreview();
+        setStatus('AR ended. Drag to rotate the preview or launch AR again.');
+      }, { once: true });
+    }
+
+    arButton.addEventListener('click', () => {
+      startAR().catch(showError);
+    });
+
+    renderer.setAnimationLoop((_, frame) => {
+      const delta = Math.min(clock.getDelta(), 0.05);
+      if (mixer) mixer.update(delta);
+      if (!hasModelAnimation && !renderer.xr.isPresenting) {
+        modelPivot.position.y = MODEL_FLOOR_OFFSET + Math.sin(clock.elapsedTime * 2.5) * 0.018;
+      }
+
+      if (frame && activeSession && hitTestSource && localSpace) {
+        const results = frame.getHitTestResults(hitTestSource);
+        if (results.length) {
+          const hit = results[0];
+          const pose = hit.getPose(localSpace);
+          if (pose) {
+            applyPose(reticle, pose.transform.matrix);
+            reticle.visible = true;
+            if (pendingPlacement) {
+              pendingPlacement = false;
+              applyPose(spiderRoot, pose.transform.matrix);
+              spiderRoot.visible = true;
+              const version = ++placementVersion;
+              const previousAnchor = placedAnchor;
+              placedAnchor = null;
+              if (previousAnchor) previousAnchor.delete();
+              hit.createAnchor().then((anchor) => {
+                if (activeSession !== sessionForAnchor || version !== placementVersion) {
+                  anchor.delete();
+                  return;
+                }
+                placedAnchor = anchor;
+                setStatus('Spider placed. Tap another detected surface to move it.');
+              }).catch(showError);
+              const sessionForAnchor = activeSession;
+              setStatus('Placing spider…');
+            }
+          }
+        } else {
+          reticle.visible = false;
+          if (pendingPlacement) pendingPlacement = false;
+        }
+
+        if (placedAnchor) {
+          const anchorPose = frame.getPose(placedAnchor.anchorSpace, localSpace);
+          if (anchorPose) applyPose(spiderRoot, anchorPose.transform.matrix);
+        }
+      }
+      renderer.render(scene, camera);
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    });
+  </script>
 </body>
 </html>
