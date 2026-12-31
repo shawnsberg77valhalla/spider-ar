@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D Spider AR Viewer</title>
+  <!-- Load Google Model Viewer -->
+  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
+  <style>
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #111;
+      overflow: hidden;
+      font-family: sans-serif;
+    }
+    model-viewer {
+      width: 100%;
+      height: 100%;
+    }
+    .ar-btn {
+      background: #1a73e8;
+      color: white;
+      border: none;
+      border-radius: 24px;
+      padding: 12px 24px;
+      font-size: 16px;
+      font-weight: bold;
+      position: absolute;
+      bottom: 30px;
+      left: 50%;
+      transform: translateX(-50%);
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Replace 'spider.glb' with the actual name/path of your 3D model file -->
+  <model-viewer
+    src="spider.glb"
+    ar
+    ar-modes="scene-viewer webxr quick-look"
+    ar-scale="auto"
+    camera-controls
+    touch-action="pan-y"
+    autoplay
+    shadow-intensity="1"
+    exposure="1">
+
+    <button slot="ar-button" class="ar-btn">
+      📷 Launch AR (Rear Camera)
+    </button>
+  </model-viewer>
+
+</body>
+</html>
